@@ -17,6 +17,7 @@ import openize.heic.decoder.ExifDirectoryType;
 import openize.heic.decoder.HeicImage;
 import openize.heic.decoder.HeicImageFrame;
 import openize.heic.decoder.PixelFormat;
+import openize.heic.decoder.Rectangle;
 import openize.io.IOFileStream;
 import openize.io.IOMode;
 import openize.io.IOStream;
@@ -25,17 +26,70 @@ import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.nio.file.Paths;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 
 @Test
-public class HEICTest extends TestsCore
-{
+public class HEICTest extends TestsCore {
     @DataProvider
-    public static Object[][] testIphoneImagesData()
-    {
+    public static Object[][] croppedImages() {
+        return new Object[][]{
+                {"nokia/grid_960x640.heic"},
+                {"nokia/overlay_1000x680.heic"},
+                {"iphone_rotated_and_mirrored.heic"},
+                {"gimp_rgb_420_with_alpha.heic"}
+        };
+    }
+
+    @Test(dataProvider = "croppedImages")
+    public void testCroppedOutput(String filename) throws IOException {
+        try (IOFileStream fs = new IOFileStream(Paths.get(getSamplesPath(), filename), IOMode.READ);
+             RandomAccessFile reference = new RandomAccessFile(Paths.get(getReferencePath(), filename + ".bin").toFile(), "r")) {
+            HeicImage image = HeicImage.load(fs);
+            Rectangle area = new Rectangle((int) image.getWidth() / 2 - 11, (int) image.getHeight() / 2 - 7, 23, 15);
+            int count = area.getWidth() * area.getHeight();
+            int[] argb = new int[count];
+            for (int y = 0; y < area.getHeight(); y++) {
+                reference.seek(((area.getTop() + y) * image.getWidth() + area.getLeft()) * 4);
+                for (int x = 0; x < area.getWidth(); x++)
+                    argb[y * area.getWidth() + x] = reference.readInt();
+            }
+
+            for (PixelFormat format : PixelFormat.values()) {
+                int channels = format == PixelFormat.Rgb24 ? 3 : 4;
+                byte[] bytes = new byte[count * channels + 1];
+                int[] ints = new int[count + 1];
+                Arrays.fill(bytes, (byte) 42);
+                Arrays.fill(ints, 42);
+                Assert.assertSame(image.getByteArray(format, area, bytes), bytes);
+                Assert.assertSame(image.getInt32Array(format, area, ints), ints);
+                for (int i = 0; i < count; i++) {
+                    int expected = argb[i];
+                    if (format == PixelFormat.Bgra32)
+                        expected = Integer.reverseBytes(expected);
+                    else if (format != PixelFormat.Argb32)
+                        expected = Integer.rotateLeft(expected, 8);
+                    Assert.assertEquals(ints[i], expected);
+                    for (int c = 0; c < channels; c++)
+                        Assert.assertEquals(bytes[i * channels + c], (byte) (expected >>> (24 - 8 * c)));
+                }
+                Assert.assertEquals(bytes[count * channels], (byte) 42);
+                Assert.assertEquals(ints[count], 42);
+            }
+        }
+    }
+
+    @DataProvider
+    public static Object[][] testIphoneImagesData() {
         return new Object[][]{
                 {"iphone_photo.heic"},
                 {"iphone_portrait_photo.heic"},
@@ -43,8 +97,7 @@ public class HEICTest extends TestsCore
     }
 
     @DataProvider
-    public static Object[][] testDerivedImagesData()
-    {
+    public static Object[][] testDerivedImagesData() {
         return new Object[][]{
                 {"nokia/grid_960x640.heic"},
                 {"nokia/overlay_1000x680.heic"},
@@ -52,34 +105,30 @@ public class HEICTest extends TestsCore
     }
 
     @DataProvider
-    public static Object[][] testCollectionData()
-    {
+    public static Object[][] testCollectionData() {
         return new Object[][]{
                 {"nokia/random_collection_1440x960.heic"}
         };
     }
 
     @DataProvider
-    public static Object[][] testAlphaLayerData()
-    {
+    public static Object[][] testAlphaLayerData() {
         return new Object[][]{
                 {"gimp_rgb_420_with_alpha.heic"}
         };
     }
 
     @DataProvider
-    public static Object[][] TestBiggerHandlerBoxData()
-    {
+    public static Object[][] TestBiggerHandlerBoxData() {
         return new Object[][]{
-                { "samsung_a71.heic" }
+                {"samsung_a71.heic"}
         };
     }
 
     @DataProvider
-    public static Object[][] TestScalingListData()
-    {
+    public static Object[][] TestScalingListData() {
         return new Object[][]{
-                { "iphone_telephoto_with_scaling_list.heic" }
+                {"iphone_telephoto_with_scaling_list.heic"}
         };
     }
 
@@ -89,10 +138,8 @@ public class HEICTest extends TestsCore
      * </p>
      */
     @Test(dataProvider = "testIphoneImagesData")
-    public final void testIphoneImages(String filename)
-    {
-        try (final IOFileStream fs = new IOFileStream(Paths.get(getSamplesPath(), filename), IOMode.READ))
-        {
+    public final void testIphoneImages(String filename) {
+        try (final IOFileStream fs = new IOFileStream(Paths.get(getSamplesPath(), filename), IOMode.READ)) {
             HeicImage image = HeicImage.load(fs);
             byte[] pixels = image.getByteArray(PixelFormat.Argb32);
             compareWithReference(filename, pixels);
@@ -106,10 +153,8 @@ public class HEICTest extends TestsCore
      * </p>
      */
     @Test(dataProvider = "testDerivedImagesData")
-    public final void testDerivedImages(String filename)
-    {
-        try (final IOFileStream fs = new IOFileStream(Paths.get(getSamplesPath(), filename), IOMode.READ))
-        {
+    public final void testDerivedImages(String filename) {
+        try (final IOFileStream fs = new IOFileStream(Paths.get(getSamplesPath(), filename), IOMode.READ)) {
             HeicImage image = HeicImage.load(fs);
             byte[] pixels = image.getByteArray(PixelFormat.Argb32);
             compareWithReference(filename, pixels);
@@ -123,14 +168,11 @@ public class HEICTest extends TestsCore
      * </p>
      */
     @Test(dataProvider = "testCollectionData")
-    public final void testCollection(String filename)
-    {
-        try (final IOFileStream fs = new IOFileStream(Paths.get(getSamplesPath(), filename), IOMode.READ))
-        {
+    public final void testCollection(String filename) {
+        try (final IOFileStream fs = new IOFileStream(Paths.get(getSamplesPath(), filename), IOMode.READ)) {
             HeicImage image = HeicImage.load(fs);
 
-            for (Map.Entry<Long, HeicImageFrame> frame : image.getFrames().entrySet())
-            {
+            for (Map.Entry<Long, HeicImageFrame> frame : image.getFrames().entrySet()) {
                 byte[] pixels = frame.getValue().getByteArray(PixelFormat.Argb32);
                 compareWithReference(filename + "_" + frame.getKey(), pixels);
             }
@@ -144,10 +186,8 @@ public class HEICTest extends TestsCore
      * </p>
      */
     @Test(dataProvider = "testAlphaLayerData")
-    public final void testAlphaLayer(String filename)
-    {
-        try (final IOFileStream fs = new IOFileStream(Paths.get(getSamplesPath(), filename), IOMode.READ))
-        {
+    public final void testAlphaLayer(String filename) {
+        try (final IOFileStream fs = new IOFileStream(Paths.get(getSamplesPath(), filename), IOMode.READ)) {
             HeicImage image = HeicImage.load(fs);
             byte[] pixels = image.getByteArray(PixelFormat.Argb32);
             compareWithReference(filename, pixels);
@@ -160,11 +200,9 @@ public class HEICTest extends TestsCore
      * Image is captured with Samsung A71.
      * </p>
      */
-    @Test (dataProvider = "TestBiggerHandlerBoxData")
-    public final void testBiggerHandlerBox(String filename)
-    {
-        try (final IOFileStream fs = new IOFileStream(Paths.get(getSamplesPath(), filename), IOMode.READ))
-        {
+    @Test(dataProvider = "TestBiggerHandlerBoxData")
+    public final void testBiggerHandlerBox(String filename) {
+        try (final IOFileStream fs = new IOFileStream(Paths.get(getSamplesPath(), filename), IOMode.READ)) {
             HeicImage image = HeicImage.load(fs);
             byte[] pixels = image.getByteArray(PixelFormat.Argb32);
             compareWithReference(filename, pixels);
@@ -177,11 +215,9 @@ public class HEICTest extends TestsCore
      * Image is captured with iPhone 12 Pro.
      * </p>
      */
-    @Test (dataProvider = "TestScalingListData")
-    public final void testScalingList(String filename)
-    {
-        try (final IOFileStream fs = new IOFileStream(Paths.get(getSamplesPath(), filename), IOMode.READ))
-        {
+    @Test(dataProvider = "TestScalingListData")
+    public final void testScalingList(String filename) {
+        try (final IOFileStream fs = new IOFileStream(Paths.get(getSamplesPath(), filename), IOMode.READ)) {
             HeicImage image = HeicImage.load(fs);
             byte[] pixels = image.getByteArray(PixelFormat.Argb32);
             compareWithReference(filename, pixels);
@@ -195,8 +231,7 @@ public class HEICTest extends TestsCore
      * </p>
      */
     @Test
-    public final void testRotatedAndMirrored()
-    {
+    public final void testRotatedAndMirrored() {
         processImageFile("iphone_rotated_and_mirrored.heic");
     }
 
@@ -208,8 +243,7 @@ public class HEICTest extends TestsCore
      * </p>
      */
     @Test
-    public final void testLog2CbSizeIssue()
-    {
+    public final void testLog2CbSizeIssue() {
         processImageFile("iphone_log2CbSize_issue.heic");
     }
 
@@ -219,11 +253,9 @@ public class HEICTest extends TestsCore
      * </p>
      */
     @Test
-    public final void testIphoneiOS18Images()
-    {
+    public final void testIphoneiOS18Images() {
         String fileName = "iphone_iOS18_tmap+MatteMaps.heic";
-        try (IOFileStream fs = new IOFileStream(Paths.get(getSamplesPath(), fileName), IOMode.READ))
-        {
+        try (IOFileStream fs = new IOFileStream(Paths.get(getSamplesPath(), fileName), IOMode.READ)) {
             HeicImage image = HeicImage.load(fs);
         }
     }
@@ -235,49 +267,40 @@ public class HEICTest extends TestsCore
      * </p>
      */
     @Test
-    public final void testCleanApertureBox()
-    {
+    public final void testCleanApertureBox() {
         processImageFile("gimp_with_clap.heic");
     }
 
     /**
      * <p>
-     * Test decoding of the parallel processing decoding.
+     * Decode three images in parallel.
      * </p>
      */
     @Test
-    public final void testParallelProcessing() throws InterruptedException
-    {
-        AtomicInteger errCount = new AtomicInteger();
-        final Runnable threadFunc = new Runnable()
-        {
-            @Override
-            public void run()
-            {
-                try (IOStream stream = new IOFileStream(Paths.get(getSamplesPath(), "nokia", Thread.currentThread().getName()), IOMode.READ))
-                {
-                    HeicImage image = HeicImage.load(stream);
-                    int[] pixels = image.getInt32Array(PixelFormat.Argb32);
-                }
-                catch (IOException ex)
-                {
-                    // Hide it
-                    errCount.incrementAndGet();
-                    ex.printStackTrace();
-                }
+    public final void testParallelProcessing() throws InterruptedException, ExecutionException {
+        List<Callable<Void>> tasks = Arrays.asList(
+                decodeImage("grid_960x640.heic"),
+                decodeImage("overlay_1000x680.heic"),
+                decodeImage("random_collection_1440x960.heic")
+        );
+        ExecutorService executor = Executors.newFixedThreadPool(tasks.size());
+        try {
+            for (Future<Void> result : executor.invokeAll(tasks)) {
+                result.get();
             }
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private Callable<Void> decodeImage(String filename) {
+        return () -> {
+            try (IOStream stream = new IOFileStream(Paths.get(getSamplesPath(), "nokia", filename), IOMode.READ)) {
+                HeicImage.load(stream).getInt32Array(PixelFormat.Argb32);
+            }
+            return null;
         };
-        Thread thread1 = new Thread(threadFunc, "grid_960x640.HEIC");
-        Thread thread2 = new Thread(threadFunc, "overlay_1000x680.HEIC");
-        Thread thread3 = new Thread(threadFunc, "random_collection_1440x960.HEIC");
-        thread1.start();
-        thread2.start();
-        thread3.start();
-
-        thread1.join(); thread2.join(); thread3.join();
-
-        Assert.assertEquals(errCount.get(), 0);
-	}
+    }
 
     /**
      * <p>
@@ -285,11 +308,9 @@ public class HEICTest extends TestsCore
      * </p>
      */
     @Test
-    public final void testExifData()
-    {
+    public final void testExifData() {
         String filename = "iphone_portrait_photo.heic";
-        try (IOFileStream fs = new IOFileStream(Paths.get(getSamplesPath(), filename), IOMode.READ))
-        {
+        try (IOFileStream fs = new IOFileStream(Paths.get(getSamplesPath(), filename), IOMode.READ)) {
             HeicImage image = HeicImage.load(fs);
 
             Assert.assertEquals(image.getExif().getExifRawData(ExifDirectoryType.ExifIfd0Directory,

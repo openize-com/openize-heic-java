@@ -672,8 +672,6 @@ import java.util.Arrays;
         return predSamples;
     }
 
-    private int[][] scalingAndTransformationBuffer;
-
     // 8.6.2 Scaling and transformation process
     private int[][] scalingAndTransformation(BitStreamWithNalSupport stream, HeicPicture picture,
                                              int xTbY, int yTbY, PredMode cuPredMode, int trafoDepth, int cIdx, int nTbS)
@@ -696,14 +694,8 @@ import java.util.Arrays;
                 nTbS == 4 &&
                 cuPredMode == PredMode.MODE_INTRA);
 
-        if (scalingAndTransformationBuffer == null)
-        {
-            scalingAndTransformationBuffer = new int[nTbS][nTbS];
-        }
-
-        int[][] rotateSamples = scalingAndTransformationBuffer;
-
         DecoderContext streamContext = stream.getContext();
+        int[][] rotateSamples = streamContext.transformBuffers().residualSamples;
         if (streamContext.cu_transquant_bypass_flag)
         {
             if (rotateCoeffs)
@@ -778,9 +770,6 @@ import java.util.Arrays;
         return rotateSamples;
     }
 
-    private int[][] scalingProcessForTransformCoefficientsM;
-    private int[][] scalingProcessForTransformCoefficientsD;
-
     // 8.6.3 Scaling process for transform coefficients
     private int[][] getScalingProcessForTransformCoefficients(BitStreamWithNalSupport stream, HeicPicture picture,
                                                               int xTbY, int yTbY, PredMode cuPredMode, int cIdx, int nTbS, int qP)
@@ -805,56 +794,29 @@ import java.util.Arrays;
         int sizeId = MathUtils.f64_s32(MathUtils.log(nTbS, 2)) - 2;
         int matrixId = cIdx + (cuPredMode == PredMode.MODE_INTRA ? 0 : 3);
 
-        if (scalingProcessForTransformCoefficientsM == null)
-        {
-            scalingProcessForTransformCoefficientsM = new int[nTbS][nTbS];
-        }
-
-        if (scalingProcessForTransformCoefficientsD == null)
-        {
-            scalingProcessForTransformCoefficientsD = new int[nTbS][nTbS];
-        }
-
-        int[][] m = scalingProcessForTransformCoefficientsM;
-        int[][] d = scalingProcessForTransformCoefficientsD;
-
-        int coeff;
-
         DecoderContext streamContext = stream.getContext();
+        int[][] d = streamContext.transformBuffers().scaledCoefficients;
+        boolean useScalingList = picture.sps.scaling_list_enabled_flag &&
+                !(streamContext.transform_skip_flag[cIdx] && nTbS > 4);
         int[][] scalingFactorSizeIdMatrixID = Scaling.getScalingFactor()[sizeId][matrixId];
         int bgShiftMask = 1 << (bdShift - 1);
         for (int x = 0; x < nTbS; x++)
         {
             int[] transCoefLevelX = picture.TransCoeffLevel[cIdx][xTbY + x];
-            int[] mX = m[x];
             int[] scalingFactorSizeIdMatrixIdX = scalingFactorSizeIdMatrixID[x];
             int[] dX = d[x];
             for (int y = 0; y < nTbS; y++)
             {
-                coeff = transCoefLevelX[yTbY + y];
-
-                if (!picture.sps.scaling_list_enabled_flag ||
-                        (streamContext.transform_skip_flag[cIdx] && nTbS > 4))
-                {
-                    mX[y] = 16;
-                }
-                else
-                {
-                    mX[y] = scalingFactorSizeIdMatrixIdX[y];
-                }
-
+                int coeff = transCoefLevelX[yTbY + y];
+                int scale = useScalingList ? scalingFactorSizeIdMatrixIdX[y] : 16;
                 dX[y] = MathExtra.clip3(coeffMin, coeffMax,
-                        ((coeff * mX[y] *
+                        ((coeff * scale *
                                 levelScale[qP % 6] << (qP / 6)) + bgShiftMask) >> bdShift);
             }
         }
 
         return d;
     }
-
-    private int[][] transformationOfScaledCoefficientsE;
-    private int[][] transformationOfScaledCoefficientsG;
-    private int[][] transformationOfScaledCoefficientsR;
 
     // 8.6.4 Transformation process for scaled transform coefficients
     private int[][] transformationOfScaledCoefficients(BitStreamWithNalSupport stream, HeicPicture picture,
@@ -874,49 +836,14 @@ import java.util.Arrays;
         int trType = (cuPredMode == PredMode.MODE_INTRA && nTbS == 4 && cIdx == 0) ? 1 : 0;
         int mult = 1 << (5 - MathUtils.f64_s32(MathUtils.log(nTbS, 2)));
 
-        if (transformationOfScaledCoefficientsE == null)
-        {
-            transformationOfScaledCoefficientsE = new int[nTbS][nTbS];
-        }
-        else
-        {
-            for (int[] ints : transformationOfScaledCoefficientsE)
-            {
-                Arrays.fill(ints, (byte)0);
-            }
-        }
-
-        if (transformationOfScaledCoefficientsG == null)
-        {
-            transformationOfScaledCoefficientsG = new int[nTbS][nTbS];
-        }
-        else
-        {
-            for (int[] ints : transformationOfScaledCoefficientsG)
-            {
-                Arrays.fill(ints, (byte)0);
-            }
-        }
-
-        if (transformationOfScaledCoefficientsR == null)
-        {
-            transformationOfScaledCoefficientsR = new int[nTbS][nTbS];
-        }
-        else
-        {
-            for (int[] ints : transformationOfScaledCoefficientsR)
-            {
-                Arrays.fill(ints, (byte)0);
-            }
-        }
-
-        int[][] e = transformationOfScaledCoefficientsE;
-        int[][] g = transformationOfScaledCoefficientsG;
-        int[][] r = transformationOfScaledCoefficientsR;
-
+        DecoderContext.TransformBuffers buffers = stream.getContext().transformBuffers();
+        int[][] e = buffers.transformIntermediate;
+        int[][] r = buffers.residualSamples;
         for (int x = 0; x < nTbS; x++)
         {
             int[] eX = e[x];
+            Arrays.fill(eX, 0, nTbS, 0);
+            Arrays.fill(r[x], 0, nTbS, 0);
             int[] dX = d[x];
             if (trType == 1)
             {
@@ -946,10 +873,9 @@ import java.util.Arrays;
         for (int x = 0; x < nTbS; x++)
         {
             int[] eX = e[x];
-            int[] gX = g[x];
             for (int y = 0; y < nTbS; y++)
             {
-                gX[y] = MathExtra.clip3(coeffMin, coeffMax, (eX[y] + 64) >> 7);
+                eX[y] = MathExtra.clip3(coeffMin, coeffMax, (eX[y] + 64) >> 7);
             }
         }
 
@@ -962,7 +888,7 @@ import java.util.Arrays;
                     int[] rI = r[i];
                     for (int j = 0; j < nTbS; j++)
                     {
-                        rI[y] += transMatrix4x4[j][i] * g[j][y];
+                        rI[y] += transMatrix4x4[j][i] * e[j][y];
                     }
                 }
             }
@@ -973,7 +899,7 @@ import java.util.Arrays;
                     int[] rI = r[i];
                     for (int j = 0; j < nTbS; j++)
                     {
-                        rI[y] += transMatrix32x32[j * mult][i] * g[j][y];
+                        rI[y] += transMatrix32x32[j * mult][i] * e[j][y];
                     }
                 }
             }

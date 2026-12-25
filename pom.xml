@@ -6,16 +6,16 @@
 
     <groupId>openize</groupId>
     <artifactId>openize-heic</artifactId>
-    <version>26.5.1</version>
+    <version>26.5.2</version>
 	<name>Openize.HEIC for Java</name>
 	<description>Openize.Heic is an open source implementation of the ISO/IEC 23008-12:2017 HEIF file format decoder. It is written from scratch and has a plain Java API to enable a simple integration into other software.</description>
 	<url>https://github.com/openize-heic/Openize.HEIC-for-Java</url>
-	
+
     <organization>
         <name>Openize Pty Ltd.</name>
         <url>https://www.openize.com/</url>
     </organization>
-	
+
 	<licenses>
 	  <license>
 		<name>Openize License</name>
@@ -30,34 +30,34 @@
 		<comments>A business-friendly OSS license</comments>
 	  </license>
     </licenses>
-	
+
     <properties>
-        <maven.compiler.source>8</maven.compiler.source>
-        <maven.compiler.target>8</maven.compiler.target>
+        <maven.compiler.source>11</maven.compiler.source>
+        <maven.compiler.target>11</maven.compiler.target>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     </properties>
-	
+
 	<dependencies>
 		<dependency>
 		  <groupId>org.testng</groupId>
 		  <artifactId>testng</artifactId>
-		  <version>6.8.8</version>
+		  <version>7.12.0</version>
 		  <scope>test</scope>
 		</dependency>
 		<dependency>
 			<groupId>org.jacoco</groupId>
 			<artifactId>org.jacoco.agent</artifactId>
-			<version>0.8.12</version>
+			<version>0.8.16</version>
 			<classifier>runtime</classifier>
 			<scope>test</scope>
 		</dependency>
 		<dependency>
 		  <groupId>com.drewnoakes</groupId>
 		  <artifactId>metadata-extractor</artifactId>
-		  <version>2.20.0</version>
+		  <version>2.22.0</version>
 		</dependency>
 	</dependencies>
-	
+
 	<build>
 		<plugins>
 			<plugin>
@@ -106,7 +106,7 @@
 				</configuration>
 			</plugin>
 		</plugins>
-	  
+
 		<resources>
 			<resource>
 				<directory>publish</directory>

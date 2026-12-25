@@ -35,6 +35,24 @@ public class DecoderContext
     public int prevPicOrderCntLsb;  // at precTid0Pic
     public int prevPicOrderCntMsb;  // at precTid0Pic
 
+    // Contexts are also created for tiles that may never be decoded.
+    private TransformBuffers buffers;
+
+    TransformBuffers transformBuffers()
+    {
+        if (buffers == null)
+            buffers = new TransformBuffers();
+        return buffers;
+    }
+
+    // Blocks are consumed sequentially. Only the active nTbS square is used.
+    static final class TransformBuffers
+    {
+        final int[][] scaledCoefficients = new int[32][32];
+        final int[][] transformIntermediate = new int[32][32];
+        final int[][] residualSamples = new int[32][32];
+    }
+
     // coding_unit
     boolean cu_transquant_bypass_flag;
     final boolean[] transform_skip_flag = new boolean[3];
