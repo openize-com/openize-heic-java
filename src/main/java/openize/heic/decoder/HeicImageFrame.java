@@ -335,40 +335,11 @@ public class HeicImageFrame
             return null;
         }
 
-        boundsRectangle = validateBounds(boundsRectangle);
-
-        
-        byte[][][] threeDim = getMultidimArray(boundsRectangle);
-        applyPixelFormat(threeDim, pixelFormat);
-
-        int bpp = pixelFormat == PixelFormat.Rgb24 ? 3 : 4;
-        
-        byte[] output = dstArray;
-
-        final int reqArraySize = boundsRectangle.getHeight() * boundsRectangle.getWidth() * bpp;
-        if (output == null || output.length < reqArraySize)
-        {
-            output = new byte[reqArraySize];
-        }
-
-        int index = 0;
-        final int rectangleBottom = boundsRectangle.getBottom();
-        final int boundsRectangleLeft = boundsRectangle.getLeft();
-        final int boundsRectangleRight = boundsRectangle.getRight();
-        for (int row = boundsRectangle.getTop(); row < rectangleBottom; row++)
-        {
-            for (int col = boundsRectangleLeft; col < boundsRectangleRight; col++)
-            {
-                output[index++] = threeDim[col][row][0];
-                output[index++] = threeDim[col][row][1];
-                output[index++] = threeDim[col][row][2];
-                if (bpp == 4)
-                {
-                    output[index++] = threeDim[col][row][3];
-                }
-            }
-        }
-
+        Rectangle bounds = validateBounds(boundsRectangle);
+        int pixels = Math.multiplyExact(bounds.getWidth(), bounds.getHeight());
+        int size = Math.multiplyExact(pixels, pixelFormat == PixelFormat.Rgb24 ? 3 : 4);
+        byte[] output = dstArray == null || dstArray.length < size ? new byte[size] : dstArray;
+        render(new PixelTarget(bounds, pixelFormat, output, null));
         return output;
     }
 
@@ -421,35 +392,10 @@ public class HeicImageFrame
             return null;
         }
 
-        boundsRectangle = validateBounds(boundsRectangle);
-
-        byte[][][] threeDim = getMultidimArray(boundsRectangle);
-        applyPixelFormat(threeDim, pixelFormat);
-
-        final int reqArraySize = boundsRectangle.getHeight() * boundsRectangle.getWidth();
-
-        int[] output = dstArray;
-        if (output == null || output.length < reqArraySize)
-        {
-            output = new int[reqArraySize];
-        }
-
-        int index = 0;
-        final int rectangleBottom = boundsRectangle.getBottom();
-        final int boundsRectangleLeft = boundsRectangle.getLeft();
-        final int boundsRectangleRight = boundsRectangle.getRight();
-        for (int row = boundsRectangle.getTop(); row < rectangleBottom; row++)
-        {
-            for (int col = boundsRectangleLeft; col < boundsRectangleRight; col++)
-            {
-                output[index++] =
-                        (threeDim[col][row][0] & 0xFF) << 24 |
-                                (threeDim[col][row][1] & 0xFF) << 16 |
-                                (threeDim[col][row][2] & 0xFF) << 8 |
-                                (threeDim[col][row][3] & 0xFF);
-            }
-        }
-
+        Rectangle bounds = validateBounds(boundsRectangle);
+        int size = Math.multiplyExact(bounds.getWidth(), bounds.getHeight());
+        int[] output = dstArray == null || dstArray.length < size ? new int[size] : dstArray;
+        render(new PixelTarget(bounds, pixelFormat, null, output));
         return output;
     }
 
@@ -626,12 +572,12 @@ public class HeicImageFrame
         }
     }
 
-    private byte[][][] getMultidimArray(Rectangle boundsRectangle)
+    private void render(PixelTarget destination)
     {
-        
-        byte[][][] rgba;
+        if (destination.isEmpty())
+            return;
 
-        
+        PixelTarget target = destination.orient((int) getWidth(), (int) getHeight(), imageRotationAngle, imageMirrorAxis);
         byte[] databox = (locationBox.construction_method & 0xFF) == 1 ?
                 parent.getHeader().getItemDataBoxContent(
                         ((locationBox.base_offset & 0xFFFFFFFFL) + (locationBox.extents[0].offset & 0xFFFFFFFFL)) & 0xFFFFFFFFL,
@@ -646,175 +592,43 @@ public class HeicImageFrame
                     loadHvcRawPixels();
                 }
 
-                YuvConverter converter = new YuvConverter(this);
-                rgba = converter.getRgbaByteArray();
+                new YuvConverter(this).convertTo(target);
                 break;
             case iden:
-                /*UInt32*/
                 long[] derived = parent.getHeader().getDerivedList(id);
-                HeicImageFrame frame = parent.getAllFrames().get(derived[0]);
-                rgba = frame.getMultidimArray(new Rectangle(0, 0, (int) frame.getWidth(), (int) frame.getHeight()));
+                parent.getAllFrames().get(derived[0]).render(target);
                 break;
             case iovl:
-                rgba = getByteArrayForOverlay(databox);
+                renderOverlay(databox, target);
                 break;
             case grid:
-                rgba = getByteArrayForGrid(databox);
+                renderGrid(databox, target);
                 break;
             default:
                 throw new IllegalStateException("Unknown image type.");
         }
 
-        if (rgba == null)
+        if (alphaReference != null && destination.needsAlpha())
         {
-            throw new IllegalStateException("Unknown image type.");
+            parent.getAllFrames().get(alphaReference & 0xFFFFFFFFL).render(destination.alphaOnly());
         }
-
-        rgba = transformImage(rgba);
-        addAlphaLayer(rgba, boundsRectangle);
-
-        return rgba;
     }
 
     private Rectangle validateBounds(Rectangle boundsRectangle)
     {
         if (boundsRectangle == null || boundsRectangle.isEmpty())
         {
-            return new Rectangle(0, 0, (int) getWidth(), (int) getHeight());
+            return new Rectangle(0, 0, Math.toIntExact(getWidth()), Math.toIntExact(getHeight()));
         }
 
         if (boundsRectangle.getLeft() < 0 || boundsRectangle.getTop() < 0 ||
-                boundsRectangle.getRight() > (int) getWidth() || boundsRectangle.getBottom() > (int) getHeight())
+                boundsRectangle.getWidth() > getWidth() - boundsRectangle.getLeft() ||
+                boundsRectangle.getHeight() > getHeight() - boundsRectangle.getTop())
         {
             throw new IndexOutOfBoundsException("The specification of selection area cannot exceed the size of an image.");
         }
 
         return boundsRectangle;
-    }
-
-    private void addAlphaLayer(byte[][][] pixels, Rectangle boundsRectangle)
-    {
-        if (alphaReference == null)
-        {
-            return;
-        }
-        long tmp0 = alphaReference & 0xFFFFFFFFL;
-
-        byte[][][] alpha = parent.getAllFrames().get(tmp0).getMultidimArray(boundsRectangle);
-
-        final long height = getHeight() & 0xFFFFFFFFL;
-        final long width = getWidth() & 0xFFFFFFFFL;
-        for (/*UInt32*/long row = 0; row < height; row++)
-        {
-            for (/*UInt32*/long col = 0; col < width; col++)
-            {
-                pixels[(int) (col)][(int) (row)][3] = alpha[(int) (col)][(int) (row)][0];
-            }
-        }
-    }
-
-    private byte[][][] transformImage(byte[][][] pixels)
-    {
-        final int rotationAngle = imageRotationAngle & 0xFF;
-        if (rotationAngle == 0 && (imageMirrorAxis & 0xFF) == 0)
-        {
-            return pixels;
-        }
-
-        final long width = getWidth() & 0xFFFFFFFFL;
-        final long height = getHeight() & 0xFFFFFFFFL;
-        byte[][][] rotated = new byte[(int) width][(int) height][4];
-
-        /*UInt32*/
-        long oldCol, oldRow;
-
-        for (/*UInt32*/long newRow = 0; newRow < height; newRow++)
-        {
-            for (/*UInt32*/long newCol = 0; newCol < width; newCol++)
-            {
-                switch (imageRotationAngle)
-                {
-                    case 3:
-                        oldCol = newRow;
-                        oldRow = width - newCol - 1;
-                        break;
-                    case 2:
-                        oldCol = width - newCol - 1;
-                        oldRow = width - newRow - 1;
-                        break;
-                    case 1:
-                        oldCol = height - newRow - 1;
-                        oldRow = newCol;
-                        break;
-                    case 0:
-                    default:
-                        oldCol = newCol;
-                        oldRow = newRow;
-                        break;
-                }
-
-                if ((imageMirrorAxis & 0xFF) == 1) // vertical
-                {
-                    if (rotationAngle == 0 || rotationAngle == 2)
-                        oldRow = height - oldRow - 1;
-                    else
-                        oldCol = height - oldCol - 1;
-                }
-                else if ((imageMirrorAxis & 0xFF) == 2) // horizontal
-                {
-                    if (rotationAngle == 0 || rotationAngle == 2)
-                        oldCol = width - oldCol - 1;
-                    else
-                        oldRow = width - oldRow - 1;
-                }
-
-                rotated[(int) (newCol)][(int) (newRow)][0] = pixels[(int) (oldCol)][(int) (oldRow)][0];
-                rotated[(int) (newCol)][(int) (newRow)][1] = pixels[(int) (oldCol)][(int) (oldRow)][1];
-                rotated[(int) (newCol)][(int) (newRow)][2] = pixels[(int) (oldCol)][(int) (oldRow)][2];
-                rotated[(int) (newCol)][(int) (newRow)][3] = pixels[(int) (oldCol)][(int) (oldRow)][3];
-            }
-        }
-        return rotated;
-    }
-
-    private void applyPixelFormat(byte[][][] rgba, PixelFormat pixelFormat)
-    {
-        if (pixelFormat == PixelFormat.Rgba32 || pixelFormat == PixelFormat.Rgb24)
-        {
-            return;
-        }
-
-        byte r, g, b, a;
-
-        final long height = getHeight() & 0xFFFFFFFFL;
-        final long width = getWidth() & 0xFFFFFFFFL;
-        for (/*UInt32*/long row = 0; row < height; row++)
-        {
-            for (/*UInt32*/long col = 0; col < width; col++)
-            {
-                byte[] bytesPtr = rgba[(int) (col)][(int) (row)];
-                r = bytesPtr[0];
-                g = bytesPtr[1];
-                b = bytesPtr[2];
-                a = bytesPtr[3];
-
-                switch (pixelFormat)
-                {
-                    case Argb32:
-                        bytesPtr[0] = a;
-                        bytesPtr[1] = r;
-                        bytesPtr[2] = g;
-                        bytesPtr[3] = b;
-                        break;
-                    case Bgra32:
-                        bytesPtr[0] = b;
-                        //bytesPtr[1] = g;
-                        bytesPtr[2] = r;
-                        //bytesPtr[3] = a;
-                        break;
-                }
-            }
-        }
     }
 
     private void loadHvcRawPixels()
@@ -847,130 +661,46 @@ public class HeicImageFrame
         stream.deleteImageContext(id);
     }
 
-    private byte[][][] getByteArrayForGrid(byte[] databox)
+    private void renderGrid(byte[] databox, PixelTarget target)
     {
-        int gridFieldLength = (((databox[1] & 0xFF) & 1) + 1) * 2;
-
-        
-        int rows = databox[2] & 0xFF;
-        
-        int columns = databox[3] & 0xFF;
-
-        /*UInt32*/
-        long localWidth = getByteFromIdatField(databox, 4, gridFieldLength) & 0xFFFFFFFFL;
-        /*UInt32*/
-        long localHeight = getByteFromIdatField(databox, 4 + gridFieldLength, gridFieldLength) & 0xFFFFFFFFL;
-
-        int index;
-        /*UInt32*/
+        int fieldLength = ((databox[1] & 1) + 1) * 2;
+        int rows = (databox[2] & 0xFF) + 1;
+        int columns = (databox[3] & 0xFF) + 1;
+        int width = getByteFromIdatField(databox, 4, fieldLength);
+        int height = getByteFromIdatField(databox, 4 + fieldLength, fieldLength);
+        PixelTarget grid = target.region(0, 0, width, height);
         long[] derived = parent.getHeader().getDerivedList(id);
-
-        HeicImageFrame frame;
-        
-        byte[][][] framePixels;
-        
-        byte[][][] output = new byte[(int) localWidth][(int) localHeight][4];
-
-        final Map<Long, HeicImageFrame> allFrames = parent.getAllFrames();
-        for (int i = 0; i <= rows; i++)
+        Map<Long, HeicImageFrame> frames = parent.getAllFrames();
+        for (int row = 0; row < rows; row++)
         {
-            for (int j = 0; j <= columns; j++)
+            for (int col = 0; col < columns; col++)
             {
-                index = i * (columns + 1) + j;
-                frame = allFrames.get(derived[index]);
-                final long frameWidth = frame.getWidth();
-                final long frameHeight = frame.getHeight();
-                framePixels = frame.getMultidimArray(new Rectangle(0, 0, (int) frameWidth, (int) frameHeight));
-
-                for (int k = 0; k < (frameHeight & 0xFFFFFFFFL); k++)
-                {
-                    for (int l = 0; l < (frameWidth & 0xFFFFFFFFL); l++)
-                    {
-                        if (((j * frameWidth) & 0xFFFFFFFFL) + l < localWidth
-                                && ((i * frameHeight) & 0xFFFFFFFFL) + k < localHeight)
-                        {
-                            output[(int) (((j * frameWidth) & 0xFFFFFFFFL) + l)][(int) (((i * frameHeight) & 0xFFFFFFFFL) + k)][0] = framePixels[l][k][0];
-                            output[(int) (((j * frameWidth) & 0xFFFFFFFFL) + l)][(int) (((i * frameHeight) & 0xFFFFFFFFL) + k)][1] = framePixels[l][k][1];
-                            output[(int) (((j * frameWidth) & 0xFFFFFFFFL) + l)][(int) (((i * frameHeight) & 0xFFFFFFFFL) + k)][2] = framePixels[l][k][2];
-                            output[(int) (((j * frameWidth) & 0xFFFFFFFFL) + l)][(int) (((i * frameHeight) & 0xFFFFFFFFL) + k)][3] = framePixels[l][k][3];
-                        }
-                    }
-                }
+                HeicImageFrame frame = frames.get(derived[row * columns + col]);
+                int w = Math.toIntExact(frame.getWidth());
+                int h = Math.toIntExact(frame.getHeight());
+                frame.render(grid.region(Math.multiplyExact(col, w), Math.multiplyExact(row, h), w, h));
             }
         }
-        return output;
     }
 
-    private byte[][][] getByteArrayForOverlay(byte[] databox)
+    private void renderOverlay(byte[] databox, PixelTarget target)
     {
-        /*UInt32*/
         long[] derived = parent.getHeader().getDerivedList(id);
-
         int iovlFieldLength = (((databox[1] & 0xFF) & 1) + 1) * 2;
-        int index = 2;
-
-        /*UInt16*/
-        //    int[] canvas_fill_value = new /*UInt16*/int[4];
-        for (int j = 0; j < 4; j++)
-        {
-     //       canvas_fill_value[j] = getByteFromIdatField(databox, index, 2) & 0xFFFF;
-            index += 2;
-        }
-
-        /*UInt32*/
-        long outputWidth = getByteFromIdatField(databox, index, iovlFieldLength) & 0xFFFFFFFFL;
-        /*UInt32*/
-        long outputHeight = getByteFromIdatField(databox, index + iovlFieldLength, iovlFieldLength) & 0xFFFFFFFFL;
+        int index = 10; // Flags and four 16-bit canvas fill values
+        int width = getByteFromIdatField(databox, index, iovlFieldLength);
+        int height = getByteFromIdatField(databox, index + iovlFieldLength, iovlFieldLength);
         index += 2 * iovlFieldLength;
-
-        int[] horizontal_offset = new int[derived.length];
-        int[] vertical_offset = new int[derived.length];
-
-        for (int i = 0; i < derived.length; i++)
+        PixelTarget canvas = target.region(0, 0, width, height);
+        canvas.fillBlack();
+        for (long frameId : derived)
         {
-            horizontal_offset[i] = getByteFromIdatField(databox, index, iovlFieldLength);
-            vertical_offset[i] = getByteFromIdatField(databox, index + iovlFieldLength, iovlFieldLength);
+            int x = getByteFromIdatField(databox, index, iovlFieldLength);
+            int y = getByteFromIdatField(databox, index + iovlFieldLength, iovlFieldLength);
             index += 2 * iovlFieldLength;
+            HeicImageFrame frame = parent.getAllFrames().get(frameId);
+            frame.render(canvas.region(x, y, (int) frame.getWidth(), (int) frame.getHeight()));
         }
-
-        HeicImageFrame frame;
-        
-        byte[][][] framePixels;
-        
-        byte[][][] output = new byte[(int) outputWidth][(int) outputHeight][4];
-
-        final long height = getHeight() & 0xFFFFFFFFL;
-        final long width = getWidth() & 0xFFFFFFFFL;
-        for (/*UInt32*/long row = 0; (row & 0xFFFFFFFFL) < height; row++)
-        {
-            for (/*UInt32*/long col = 0; (col & 0xFFFFFFFFL) < width; col++)
-            {
-                output[(int) (col)][(int) (row)][3] = (byte) 255;
-            }
-        }
-
-        for (int i = 0; i < derived.length; i++)
-        {
-            frame = parent.getAllFrames().get(derived[i]);
-            final long frameWidth = frame.getWidth();
-            final long frameHeight = frame.getHeight();
-            framePixels = frame.getMultidimArray(new Rectangle(0, 0, (int) frameWidth, (int) frameHeight));
-
-            for (int k = 0; k < frameHeight; k++)
-            {
-                for (int l = 0; l < frameWidth; l++)
-                {
-                    if (horizontal_offset[i] + l < outputWidth && vertical_offset[i] + k < outputHeight)
-                    {
-                        output[horizontal_offset[i] + l][vertical_offset[i] + k][0] = framePixels[l][k][0];
-                        output[horizontal_offset[i] + l][vertical_offset[i] + k][1] = framePixels[l][k][1];
-                        output[horizontal_offset[i] + l][vertical_offset[i] + k][2] = framePixels[l][k][2];
-                        output[horizontal_offset[i] + l][vertical_offset[i] + k][3] = framePixels[l][k][3];
-                    }
-                }
-            }
-        }
-        return output;
     }
 
     private int getByteFromIdatField(byte[] arr, int offset, int length)

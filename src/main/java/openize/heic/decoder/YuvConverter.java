@@ -49,26 +49,10 @@ class YuvConverter
     }
 
 
-    // 8 bit!
-
-    /**
-     * <p>
-     * Convert YUV byte array to RGBA.
-     * </p>
-     *
-     * @return RGBA byte array.
-     */
-    public final byte[][][] getRgbaByteArray()
+    void convertTo(PixelTarget target)
     {
-        /*UInt32*/
-        int width = (int) (picture.hvcConfig.getSPS().pic_width_in_luma_samples & 0xFFFFFFFFL);
-        /*UInt32*/
-        int height = (int) (picture.hvcConfig.getSPS().pic_height_in_luma_samples & 0xFFFFFFFFL);
-
-        byte[][][] pixels = new byte[width][height][4];
-
-        if (picture.rawPixels == null && picture.rawPixelsHighColorRange == null)
-            return pixels;
+        int width = (int) Math.min(target.right, picture.hvcConfig.getSPS().pic_width_in_luma_samples);
+        int height = (int) Math.min(target.bottom, picture.hvcConfig.getSPS().pic_height_in_luma_samples);
 
         double Y, Cr, Cb, R, G, B;
         double[] rgb = new double[3];
@@ -91,9 +75,10 @@ class YuvConverter
 
         boolean highColorRange = (picture.hvcConfig.getSPS().getBitDepthY() & 0xFF) > 8 || (picture.hvcConfig.getSPS().getBitDepthC() & 0xFF) > 8;
 
-        for (int row = 0; row < height; row++)
+        for (int row = target.top; row < height; row++)
         {
-            for (int col = 0; col < width; col++)
+            int index = target.rowStart(row);
+            for (int col = target.left; col < width; col++, index += target.stepX)
             {
                 if (highColorRange)
                     Y = picture.rawPixelsHighColorRange[0][col][row] & 0xFFFF;
@@ -136,14 +121,11 @@ class YuvConverter
                     B = rgb[2];
                 }
 
-                pixels[col][row][0] = (byte) MathExtra.clip3(0, 255, MathUtils.f64_s32(R));
-                pixels[col][row][1] = (byte) MathExtra.clip3(0, 255, MathUtils.f64_s32(G));
-                pixels[col][row][2] = (byte) MathExtra.clip3(0, 255, MathUtils.f64_s32(B));
-                pixels[col][row][3] = (byte) 255;
+                target.write(index, MathExtra.clip3(0, 255, MathUtils.f64_s32(R)),
+                        MathExtra.clip3(0, 255, MathUtils.f64_s32(G)),
+                        MathExtra.clip3(0, 255, MathUtils.f64_s32(B)));
             }
         }
-
-        return pixels;
     }
 
     /// <summary>

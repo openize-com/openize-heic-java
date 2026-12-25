@@ -117,12 +117,14 @@ public class HeicPicture
             sao_offset_sign[i] = new int[(int)(sps.getPicWidthInCtbsY())][(int)(sps.getPicHeightInCtbsY())][];
             sao_band_position[i] = new int[(int)(sps.getPicWidthInCtbsY())][(int)(sps.getPicHeightInCtbsY())];
 
-            TransCoeffLevel[i] = new int[(int)(widthMax & 0xFFFFFFFFL)][(int)(heightMax & 0xFFFFFFFFL)];
-
-            if ((sps.getBitDepthY() & 0xFF) > 8 || (sps.getBitDepthC() & 0xFF) > 8)
-                pixels_high_color_range[i] = new /*UInt16*/int[(int)(widthMax & 0xFFFFFFFFL)][(int)(heightMax & 0xFFFFFFFFL)];
+            // Keep CTB padding but allocate each plane at its own sample resolution.
+            int width = Math.toIntExact(i == 0 ? widthMax : widthMax / sps.getSubWidthC());
+            int height = Math.toIntExact(i == 0 ? heightMax : heightMax / sps.getSubHeightC());
+            TransCoeffLevel[i] = new int[width][height];
+            if (pixels_high_color_range != null)
+                pixels_high_color_range[i] = new int[width][height];
             else
-                pixels[i] = new /*Byte*/byte[(int)(widthMax & 0xFFFFFFFFL)][(int)(heightMax & 0xFFFFFFFFL)];
+                pixels[i] = new byte[width][height];
         }
 
         CtDepth = new int[(int)(widthMax & 0xFFFFFFFFL)][(int)(heightMax & 0xFFFFFFFFL)];
